@@ -1634,3 +1634,19 @@
 2025-06-03 10:18:28,798 - werkzeug - INFO - 127.0.0.1 - - [03/Jun/2025 10:18:28] "[36mGET /static/background.jpg HTTP/1.1[0m" 304 -
 2025-06-03 10:18:29,537 - werkzeug - INFO - 127.0.0.1 - - [03/Jun/2025 10:18:29] "GET /login HTTP/1.1" 200 -
 2025-06-03 10:18:29,580 - werkzeug - INFO - 127.0.0.1 - - [03/Jun/2025 10:18:29] "[36mGET /static/background.jpg HTTP/1.1[0m" 304 -
+2026-04-05 13:44:49,482 - movie_crawler - INFO - 日志系统初始化完成
+2026-04-05 13:44:49,483 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,205 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:52,209 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,210 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,212 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,214 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,215 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,848 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:52,850 - movie_crawler - INFO - 加载了 1898 个停用词
+2026-04-05 13:44:53,031 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:53,266 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:53,477 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:53,711 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:53,937 - movie_crawler - INFO - 成功获取百度API token
+2026-04-05 13:44:54,136 - movie_crawler - INFO - 成功获取百度API token
