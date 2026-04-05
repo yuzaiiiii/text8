@@ -25,8 +25,7 @@ from collections import Counter
 app = Flask(__name__)
 app.secret_key = 'your_secret_key_here'  # 请替换为强密钥
 
-# 全局变量存储电影名称
-current_movie_name = ""
+# 不再使用全局变量存储电影名称，改为使用 session
 
 
 # 设置日志
@@ -78,9 +77,32 @@ DB_CONFIG = {
 
 
 # 初始化数据库连接
-def get_db_connection():
+def get_db_connection(host_name=None, user_name=None, user_password=None, db_name=None):
+    """获取数据库连接
+    
+    Args:
+        host_name: 数据库主机名，默认使用配置中的值
+        user_name: 数据库用户名，默认使用配置中的值
+        user_password: 数据库密码，默认使用配置中的值
+        db_name: 数据库名称，默认使用配置中的值
+        
+    Returns:
+        mysql.connector.connection_cext.CMySQLConnection: 数据库连接对象
+    """
     try:
-        conn = mysql.connector.connect(**DB_CONFIG)
+        # 使用传入的参数或默认配置
+        config = {
+            'host': host_name or DB_CONFIG['host'],
+            'user': user_name or DB_CONFIG['user'],
+            'password': user_password or DB_CONFIG['password']
+        }
+        if db_name:
+            config['database'] = db_name
+        else:
+            config['database'] = DB_CONFIG['database']
+        
+        conn = mysql.connector.connect(**config)
+        logger.info(f"成功连接到数据库: {config.get('database')}")
         return conn
     except Error as e:
         logger.error(f"数据库连接错误: {e}")
@@ -89,11 +111,14 @@ def get_db_connection():
 
 # 创建数据库表
 def init_database():
-    conn = get_db_connection()
-    if conn is None:
-        return
-
+    """初始化数据库表结构"""
+    conn = None
+    cursor = None
     try:
+        conn = get_db_connection()
+        if conn is None:
+            return
+
         cursor = conn.cursor()
 
         # 创建用户表
@@ -126,9 +151,16 @@ def init_database():
     except Error as e:
         logger.error(f"数据库初始化错误: {e}")
     finally:
-        if conn.is_connected():
-            cursor.close()
-            conn.close()
+        if cursor:
+            try:
+                cursor.close()
+            except:
+                pass
+        if conn and conn.is_connected():
+            try:
+                conn.close()
+            except:
+                pass
 
 
 # 用户注册
@@ -158,33 +190,48 @@ def register():
             return render_template('register.html')
 
         # 检查用户名是否已存在
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
-        existing_user = cursor.fetchone()
+        conn = None
+        cursor = None
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
+            existing_user = cursor.fetchone()
 
-        if existing_user:
-            flash('用户名已存在，请选择其他用户名', 'danger')
-            conn.close()
+            if existing_user:
+                flash('用户名已存在，请选择其他用户名', 'danger')
+                return render_template('register.html')
+
+            # 检查邮箱是否已存在
+            cursor.execute("SELECT * FROM users WHERE email = %s", (email,))
+            existing_email = cursor.fetchone()
+
+            if existing_email:
+                flash('邮箱已被注册，请使用其他邮箱', 'danger')
+                return render_template('register.html')
+
+            # 创建新用户
+            password_hash = generate_password_hash(password)
+            cursor.execute(
+                "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
+                (username, email, password_hash)
+            )
+            conn.commit()
+        except Error as e:
+            logger.error(f"注册用户错误: {e}")
+            flash('注册失败，请稍后重试', 'danger')
             return render_template('register.html')
-
-        # 检查邮箱是否已存在
-        cursor.execute("SELECT * FROM users WHERE email = %s", (email,))
-        existing_email = cursor.fetchone()
-
-        if existing_email:
-            flash('邮箱已被注册，请使用其他邮箱', 'danger')
-            conn.close()
-            return render_template('register.html')
-
-        # 创建新用户
-        password_hash = generate_password_hash(password)
-        cursor.execute(
-            "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
-            (username, email, password_hash)
-        )
-        conn.commit()
-        conn.close()
+        finally:
+            if cursor:
+                try:
+                    cursor.close()
+                except:
+                    pass
+            if conn and conn.is_connected():
+                try:
+                    conn.close()
+                except:
+                    pass
 
         flash('注册成功！请登录', 'success')
         return redirect(url_for('login'))
@@ -200,11 +247,28 @@ def login():
         password = request.form['password']
         remember = 'remember' in request.form
 
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
-        user = cursor.fetchone()
-        conn.close()
+        conn = None
+        cursor = None
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
+            user = cursor.fetchone()
+        except Error as e:
+            logger.error(f"登录查询错误: {e}")
+            flash('登录失败，请稍后重试', 'danger')
+            return render_template('login.html')
+        finally:
+            if cursor:
+                try:
+                    cursor.close()
+                except:
+                    pass
+            if conn and conn.is_connected():
+                try:
+                    conn.close()
+                except:
+                    pass
 
         if user and check_password_hash(user['password_hash'], password):
             # 登录成功
@@ -212,11 +276,26 @@ def login():
             session['username'] = user['username']
 
             # 更新最后登录时间
-            conn = get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = %s", (user['id'],))
-            conn.commit()
-            conn.close()
+            conn = None
+            cursor = None
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = %s", (user['id'],))
+                conn.commit()
+            except Error as e:
+                logger.error(f"更新登录时间错误: {e}")
+            finally:
+                if cursor:
+                    try:
+                        cursor.close()
+                    except:
+                        pass
+                if conn and conn.is_connected():
+                    try:
+                        conn.close()
+                    except:
+                        pass
 
             flash('登录成功！', 'success')
             return redirect(url_for('index'))
@@ -251,8 +330,6 @@ def login_required(f):
 @app.route('/', methods=['GET', 'POST'])
 @login_required
 def index():
-    global current_movie_name
-
     if request.method == 'POST':
         movie_url = request.form.get('movie_url')
         num_pages_str = request.form.get('num_pages')
@@ -270,6 +347,8 @@ def index():
             return render_template('index.html', error="请输入有效的页数")
 
         # 保存爬取历史
+        conn = None
+        cursor = None
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
@@ -278,14 +357,24 @@ def index():
                 (session['user_id'], movie_url, "爬取中...", num_pages)
             )
             conn.commit()
-            conn.close()
         except Error as e:
             logger.error(f"保存爬取历史错误: {e}")
+        finally:
+            if cursor:
+                try:
+                    cursor.close()
+                except:
+                    pass
+            if conn and conn.is_connected():
+                try:
+                    conn.close()
+                except:
+                    pass
 
         # 重置电影名称
-        current_movie_name = ""
+        session['current_movie_name'] = ""
 
-        run_crawler(movie_url, num_pages)
+        run_crawler(movie_url, num_pages, session)
         return redirect(url_for('results'))
 
     return render_template('index.html', username=session.get('username', ''))
@@ -295,9 +384,9 @@ def index():
 @app.route('/results')
 @login_required
 def results():
-    global current_movie_name
     timestamp = int(time.time())  # 生成时间戳防止缓存
-    return render_template('results.html', timestamp=timestamp, movie_name=current_movie_name)
+    movie_name = session.get('current_movie_name', '')
+    return render_template('results.html', timestamp=timestamp, movie_name=movie_name)
 
 
 # 获取当前工作目录
@@ -397,14 +486,22 @@ def generate_wordcloud(text, output_filename='static/wordcloud.png'):
 
 
 def analyze_sentiment(comment):
-    """分析评论的情感"""
+    """分析评论的情感
+    
+    Args:
+        comment: 评论内容
+        
+    Returns:
+        tuple: (情感倾向, 情感评分)
+    """
     try:
         s = SnowNLP(comment)
         sentiment_score = s.sentiments
-        return '正面' if sentiment_score >= 0.5 else '负面'
+        sentiment = '正面' if sentiment_score >= 0.5 else '负面'
+        return sentiment, sentiment_score
     except Exception as e:
         logger.error(f"情感分析失败: {e}")
-        return '中性'
+        return '中性', 0.5
 
 
 def plot_sentiment_distribution(df):
@@ -477,19 +574,7 @@ def plot_user_rating_distribution(df):
         logger.error(f"生成评分分布图失败: {e}")
 
 
-def create_database_connection(host_name, user_name, user_password, db_name=None):
-    try:
-        connection = mysql.connector.connect(
-            host=host_name,
-            user=user_name,
-            passwd=user_password,
-            database=db_name
-        )
-        logger.info(f"成功连接到数据库: {db_name}")
-        return connection
-    except Error as err:
-        logger.error(f"数据库连接错误: {err}")
-        return None
+
 
 
 def create_database(connection, query):
@@ -564,97 +649,101 @@ def create_movie_table(connection, movie_name):
     return table_name
 
 
-def main(movie_url, num_pages):
-    global current_movie_name
+def main(movie_url, num_pages, session=None):
     logger.info(f"开始爬取: {movie_url} (页数: {num_pages})")
 
     # 加载自定义停用词库
     stop_words = load_stop_words('STOP_WORDS.txt')
 
-    # 打开浏览器
+    tab = None
     try:
+        # 打开浏览器
         tab = ChromiumPage()
         tab.get(movie_url)
         tab.wait(2)
         logger.info("页面加载完成")
-    except Exception as e:
-        logger.error(f"浏览器初始化失败: {e}")
-        return
 
-    # 获取电影信息
-    try:
-        movie_name = tab.ele('x://*[@id="content"]/h1/span[1]').text
-        movie_year = tab.ele('x://*[@id="content"]/h1/span[2]').text
-        logger.info(f'电影名称: {movie_name} ({movie_year})')
-        current_movie_name = f"{movie_name} ({movie_year})"
-    except Exception as e:
-        logger.error(f"获取电影信息失败: {e}")
-        movie_name = "未知电影"
-        movie_year = "未知年份"
-        current_movie_name = "未知电影"
+        # 获取电影信息
+        try:
+            movie_name = tab.ele('x://*[@id="content"]/h1/span[1]').text
+            movie_year = tab.ele('x://*[@id="content"]/h1/span[2]').text
+            logger.info(f'电影名称: {movie_name} ({movie_year})')
+            movie_full_name = f"{movie_name} ({movie_year})"
+            if session:
+                session['current_movie_name'] = movie_full_name
+        except Exception as e:
+            logger.error(f"获取电影信息失败: {e}")
+            movie_name = "未知电影"
+            movie_year = "未知年份"
+            movie_full_name = "未知电影"
+            if session:
+                session['current_movie_name'] = movie_full_name
 
-    try:
-        movie_score = tab.ele('x://*[@id="interest_sectl"]/div[1]/div[2]/strong').text
-        logger.info(f'豆瓣评分: {movie_score}')
-    except Exception as e:
-        logger.error(f"获取豆瓣评分失败: {e}")
-        movie_score = "N/A"
+        try:
+            movie_score = tab.ele('x://*[@id="interest_sectl"]/div[1]/div[2]/strong').text
+            logger.info(f'豆瓣评分: {movie_score}')
+        except Exception as e:
+            logger.error(f"获取豆瓣评分失败: {e}")
+            movie_score = "N/A"
 
-    try:
-        evaluators_count = tab.ele('x://*[@id="interest_sectl"]/div[1]/div[2]/div/div[2]/a/span').text
-        logger.info(f'评价人数: {evaluators_count}')
-    except Exception as e:
-        logger.error(f"获取评价人数失败: {e}")
-        evaluators_count = "N/A"
+        try:
+            evaluators_count = tab.ele('x://*[@id="interest_sectl"]/div[1]/div[2]/div/div[2]/a/span').text
+            logger.info(f'评价人数: {evaluators_count}')
+        except Exception as e:
+            logger.error(f"获取评价人数失败: {e}")
+            evaluators_count = "N/A"
 
-    # 获取电影ID
-    try:
-        url_ShortReview = tab.ele('x://*[@id="hot-comments"]/a').attr('href')
-        parts = url_ShortReview.split('/')
-        subject_index = parts.index('subject') if 'subject' in parts else -1
+        # 获取电影ID
+        try:
+            url_ShortReview = tab.ele('x://*[@id="hot-comments"]/a').attr('href')
+            parts = url_ShortReview.split('/')
+            subject_index = parts.index('subject') if 'subject' in parts else -1
 
-        if subject_index != -1 and len(parts) > subject_index + 1:
-            movie_id = parts[subject_index + 1].split('?')[0].split('/')[0]
-            logger.info(f"提取的电影ID: {movie_id}")
-        else:
-            logger.error("未找到有效的电影ID")
+            if subject_index != -1 and len(parts) > subject_index + 1:
+                movie_id = parts[subject_index + 1].split('?')[0].split('/')[0]
+                logger.info(f"提取的电影ID: {movie_id}")
+            else:
+                logger.error("未找到有效的电影ID")
+                movie_id = None
+        except Exception as e:
+            logger.error(f"获取短评链接失败: {e}")
             movie_id = None
+
+        comments_list = []
+        all_comments = ''
+
+        if movie_id:
+            for i in range(num_pages):
+                try:
+                    start = i * 20
+                    page_url = f'https://movie.douban.com/subject/{movie_id}/comments?start={start}&limit=20&status=P&sort=new_score'
+                    logger.info(f"爬取页面: {page_url}")
+
+                    tab.get(page_url)
+                    tab.wait(2)
+
+                    comments = tab.eles('@class=comment')
+                    logger.info(f"找到 {len(comments)} 条评论")
+
+                    for tag_div in comments:
+                        comment_data = process_comment(tag_div, stop_words, movie_name, movie_year, movie_score,
+                                                       evaluators_count)
+                        if comment_data:
+                            comments_list.append(comment_data)
+                            all_comments += comment_data['comment_content'] + ' '
+                except Exception as e:
+                    logger.error(f"处理第 {i + 1} 页时出错: {e}")
+                    continue
     except Exception as e:
-        logger.error(f"获取短评链接失败: {e}")
-        movie_id = None
-
-    comments_list = []
-    all_comments = ''
-
-    if movie_id:
-        for i in range(num_pages):
+        logger.error(f"浏览器操作失败: {e}")
+    finally:
+        # 关闭浏览器
+        if tab:
             try:
-                start = i * 20
-                page_url = f'https://movie.douban.com/subject/{movie_id}/comments?start={start}&limit=20&status=P&sort=new_score'
-                logger.info(f"爬取页面: {page_url}")
-
-                tab.get(page_url)
-                tab.wait(2)
-
-                comments = tab.eles('@class=comment')
-                logger.info(f"找到 {len(comments)} 条评论")
-
-                for tag_div in comments:
-                    comment_data = process_comment(tag_div, stop_words, movie_name, movie_year, movie_score,
-                                                   evaluators_count)
-                    if comment_data:
-                        comments_list.append(comment_data)
-                        all_comments += comment_data['comment_content'] + ' '
+                tab.quit()
+                logger.info("浏览器已关闭")
             except Exception as e:
-                logger.error(f"处理第 {i + 1} 页时出错: {e}")
-                continue
-
-    # 关闭浏览器
-    try:
-        tab.quit()
-        logger.info("浏览器已关闭")
-    except:
-        pass
+                logger.error(f"关闭浏览器失败: {e}")
 
     # 处理爬取结果
     if comments_list:
@@ -675,6 +764,19 @@ def main(movie_url, num_pages):
 
 
 def process_comment(tag_div, stop_words, movie_name, movie_year, movie_score, evaluators_count):
+    """处理单条评论数据
+    
+    Args:
+        tag_div: 评论的HTML元素
+        stop_words: 停用词集合
+        movie_name: 电影名称
+        movie_year: 电影年份
+        movie_score: 电影评分
+        evaluators_count: 评价人数
+        
+    Returns:
+        dict: 处理后的评论数据
+    """
     try:
         # 获取评论内容
         comment_content = tag_div.ele('@class=comment-content').text
@@ -696,15 +798,8 @@ def process_comment(tag_div, stop_words, movie_name, movie_year, movie_score, ev
         cleaned_comments = clean_text(comment_content)
         tokenized_comments = tokenize_and_remove_stopwords(cleaned_comments, stop_words)
 
-        # 情感分析
-        sentiment = analyze_sentiment(tokenized_comments)
-
-        # 情感评分（使用SnowNLP）
-        try:
-            s = SnowNLP(tokenized_comments)
-            emotional_score = s.sentiments
-        except:
-            emotional_score = 0.5
+        # 情感分析（同时获取情感倾向和情感评分，避免重复计算）
+        sentiment, emotional_score = analyze_sentiment(tokenized_comments)
 
         return {
             'movie_name': movie_name,
@@ -723,39 +818,60 @@ def process_comment(tag_div, stop_words, movie_name, movie_year, movie_score, ev
 
 
 def save_to_database(df, movie_name):
+    """保存数据到数据库
+    
+    Args:
+        df: 包含评论数据的DataFrame
+        movie_name: 电影名称
+    """
     # 数据库配置
     db_host = "localhost"
     db_user = "root"
     db_password = "123456"
     db_name = "douban_reviews"
 
-    # 创建数据库连接
-    connection = create_database_connection(db_host, db_user, db_password)
-    if not connection:
-        return
+    connection = None
+    try:
+        # 创建数据库连接
+        connection = get_db_connection(db_host, db_user, db_password)
+        if not connection:
+            return
 
-    # 创建数据库（如果不存在）
-    create_db_query = f"CREATE DATABASE IF NOT EXISTS {db_name}"
-    create_database(connection, create_db_query)
+        # 创建数据库（如果不存在）
+        create_db_query = f"CREATE DATABASE IF NOT EXISTS {db_name}"
+        create_database(connection, create_db_query)
 
-    # 重新连接到新数据库
-    connection = create_database_connection(db_host, db_user, db_password, db_name)
-    if not connection:
-        return
+        # 重新连接到新数据库
+        connection = get_db_connection(db_host, db_user, db_password, db_name)
+        if not connection:
+            return
 
-    # 创建表
-    table_name = create_movie_table(connection, movie_name)
+        # 创建表
+        table_name = create_movie_table(connection, movie_name)
 
-    # 插入数据 - 修复部分
-    # 将DataFrame转换为字典列表
-    data_to_insert = df.to_dict('records')
-    insert_data(connection, table_name, data_to_insert)
-
-    # 关闭连接
-    connection.close()
+        # 插入数据 - 修复部分
+        # 将DataFrame转换为字典列表
+        data_to_insert = df.to_dict('records')
+        insert_data(connection, table_name, data_to_insert)
+    except Exception as e:
+        logger.error(f"保存数据到数据库失败: {e}")
+    finally:
+        # 关闭连接
+        if connection and connection.is_connected():
+            try:
+                connection.close()
+                logger.info("数据库连接已关闭")
+            except Exception as e:
+                logger.error(f"关闭数据库连接失败: {e}")
 
 
 def generate_visualizations(df, all_comments):
+    """生成可视化图表
+    
+    Args:
+        df: 包含评论数据的DataFrame
+        all_comments: 所有评论内容的字符串
+    """
     # 生成词云
     generate_wordcloud(all_comments, 'static/wordcloud.png')
 
@@ -775,8 +891,15 @@ def generate_visualizations(df, all_comments):
     plot_word_frequency_bar(all_comments)
 
 
-def run_crawler(movie_url, num_pages):
-    thread = threading.Thread(target=lambda: main(movie_url, num_pages))
+def run_crawler(movie_url, num_pages, session=None):
+    """启动爬虫线程
+    
+    Args:
+        movie_url: 电影URL
+        num_pages: 爬取页数
+        session: Flask会话对象
+    """
+    thread = threading.Thread(target=lambda: main(movie_url, num_pages, session))
     thread.start()
     logger.info(f"启动爬虫线程: {movie_url}")
 
